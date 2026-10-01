@@ -856,7 +856,11 @@ a{color:inherit;text-decoration:none;}
         <div class="channel-row" id="of-channel-row"></div>
         <div id="of-channel-other-wrap" class="hidden" style="margin-top:10px;">
           <label id="of-channel-extra-label" style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">تفاصيل القناة</label>
-          <div class="field-input"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span><input id="of-channel-other" placeholder="أدخل تفاصيل القناة"></div>
+          <div class="field-input"><span class="icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></span><input id="of-channel-other" placeholder="أدخل تفاصيل القناة" oninput="updateMessengerOpenBtn()"></div>
+          <button type="button" id="of-messenger-open-btn" class="hidden" onclick="openMessengerConversation()" style="width:100%;margin-top:8px;padding:10px;border-radius:12px;background:#0084FF1a;color:#0084FF;font-weight:800;font-size:12.5px;display:flex;align-items:center;justify-content:center;gap:7px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="#0084FF"><path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.9 1.44 5.49 3.7 7.19V22l3.38-1.86c.9.25 1.87.38 2.92.38 5.52 0 10-4.14 10-9.27C22 6.14 17.52 2 12 2zm.98 12.5l-2.55-2.72-4.98 2.72 5.48-5.82 2.62 2.72 4.9-2.72-5.47 5.82z"/></svg>
+            فتح المحادثة على Messenger
+          </button>
         </div>
         <div id="of-whatsapp-number-wrap" class="hidden" style="margin-top:10px;">
           <label style="display:block;font-size:13px;font-weight:700;margin-bottom:6px;">رقم واتساب <span style="color:var(--muted);font-weight:400;">(اختياري)</span></label>
@@ -2041,10 +2045,17 @@ function refreshPrepOrdersTracking(){
     }
   });
   const beforeLen = prepOrdersSnapshot.length;
+  const toArchive = [];
   prepOrdersSnapshot = prepOrdersSnapshot.filter(id=>{
     const o = state.orders.find(x=>x.id===id);
-    return !o || o.status!=='ملغي';
+    if(!o) return false;
+    if(o.status==='قيد التسليم'){ toArchive.push(id); return false; }
+    if(o.status==='ملغي') return false;
+    return true;
   });
+  if(toArchive.length>0){
+    toArchive.forEach(id=>moveOrderToArchiveDate(id, todayISODate()));
+  }
   if(prepOrdersSnapshot.length!==beforeLen) changed = true;
   if(changed) savePrepOrdersSnapshot();
   renderPrepOrdersScreen();
@@ -3517,6 +3528,25 @@ function syncDeferredUI(){
     document.getElementById('of-deferred-date').value = tomorrow.toISOString().slice(0,10);
   }
 }
+function buildMessengerLink(value){
+  const v = (value||'').trim();
+  if(!v) return '';
+  if(/^https?:\/\//i.test(v)) return v;
+  const handle = v.replace(/^@/, '');
+  return 'https://m.me/' + encodeURIComponent(handle);
+}
+function updateMessengerOpenBtn(){
+  const btn = document.getElementById('of-messenger-open-btn');
+  if(!btn) return;
+  const isMessenger = orderFormChannel==='Messenger';
+  const value = document.getElementById('of-channel-other').value.trim();
+  btn.classList.toggle('hidden', !(isMessenger && value));
+}
+function openMessengerConversation(){
+  const value = document.getElementById('of-channel-other').value.trim();
+  const link = buildMessengerLink(value);
+  if(link) window.open(link, '_blank');
+}
 function syncGiftWrapUI(){
   const cb = document.getElementById('of-giftwrap-check');
   document.getElementById('of-giftwrap-type-wrap').classList.toggle('hidden', !cb.checked);
@@ -3547,6 +3577,7 @@ function renderChannelRow(){
     input.placeholder = 'أدخل تفاصيل القناة';
   }
   document.getElementById('of-whatsapp-number-wrap').classList.toggle('hidden', orderFormChannel!=='WhatsApp');
+  updateMessengerOpenBtn();
 }
 function selectChannel(id){
   orderFormChannel = id;
@@ -4351,7 +4382,7 @@ async function saveOrderFormPage(){
     }
     showToast('تمت إضافة الطلب بنجاح');
     resetSaveBtn();
-    navigate('orders');
+    navigate('home');
   }catch(err){
     showToast('تعذر حفظ الطلب');
     resetSaveBtn();
@@ -4416,7 +4447,7 @@ function viewOrder(id){
         else if(o.channel==='Messenger' && o.channelOther){ label = `Messenger (${o.channelOther})`; copyVal = o.channelOther; }
         else if(o.channel==='Instagram' && o.channelOther){ label = `Instagram (${o.channelOther})`; copyVal = o.channelOther; }
         else if(o.channel==='WhatsApp' && o.whatsappNumber){ label = `WhatsApp (${o.whatsappNumber})`; copyVal = o.whatsappNumber; }
-        return `<div class="detail-line"><span class="k">قناة الطلب</span><span class="v" style="display:flex;align-items:center;gap:8px;">${copyVal?`<button onclick="event.stopPropagation();copyTextGeneric('${escapeHtml(copyVal).replace(/'/g,"\\'")}', 'تم النسخ', 'تعذر النسخ')" style="width:26px;height:26px;border-radius:50%;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--muted);" title="نسخ"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`:''}${escapeHtml(label)}${ch?`<span style="width:26px;height:26px;border-radius:50%;background:${ch.color};display:flex;align-items:center;justify-content:center;flex-shrink:0;">${ch.icon}</span>`:''}</span></div>`;
+        return `<div class="detail-line"><span class="k">قناة الطلب</span><span class="v" style="display:flex;align-items:center;gap:8px;">${(o.channel==='Messenger' && o.channelOther)?`<button onclick="event.stopPropagation();window.open(buildMessengerLink('${escapeHtml(o.channelOther).replace(/'/g,"\\'")}'), '_blank')" style="width:26px;height:26px;border-radius:50%;background:#0084FF1a;display:flex;align-items:center;justify-content:center;flex-shrink:0;" title="فتح المحادثة"><svg width="14" height="14" viewBox="0 0 24 24" fill="#0084FF" style="pointer-events:none;"><path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.9 1.44 5.49 3.7 7.19V22l3.38-1.86c.9.25 1.87.38 2.92.38 5.52 0 10-4.14 10-9.27C22 6.14 17.52 2 12 2zm.98 12.5l-2.55-2.72-4.98 2.72 5.48-5.82 2.62 2.72 4.9-2.72-5.47 5.82z"/></svg></button>`:''}${copyVal?`<button onclick="event.stopPropagation();copyTextGeneric('${escapeHtml(copyVal).replace(/'/g,"\\'")}', 'تم النسخ', 'تعذر النسخ')" style="width:26px;height:26px;border-radius:50%;background:var(--bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--muted);" title="نسخ"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="pointer-events:none;"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`:''}${escapeHtml(label)}${ch?`<span style="width:26px;height:26px;border-radius:50%;background:${ch.color};display:flex;align-items:center;justify-content:center;flex-shrink:0;">${ch.icon}</span>`:''}</span></div>`;
       })():''}
       ${o.paymentStatus?`<div class="detail-line"><span class="k">حالة الدفع</span><span class="v">${escapeHtml(o.paymentStatus)}</span></div>`:''}
       <div class="detail-line"><span class="k">المحافظة</span><span class="v">${escapeHtml(o.governorate||o.city||'-')}</span></div>
@@ -4719,7 +4750,7 @@ function setOrderStatus(id, status){
   db.collection('orders').doc(String(id)).update({status, statusUpdatedAtTs:Date.now(), staleStatusNotified:false}).then(()=>{
     logActivity(`تم تغيير حالة الطلب #${id} إلى: ${status}`, id);
     if(prevStatus==='قيد التسليم' && status==='ملغي' && existing && existing.createdAtTs){
-      savePrepHistoryForDate(dateToISOLocal(existing.createdAtTs), [id]);
+      moveOrderToArchiveDate(id, dateToISOLocal(existing.createdAtTs));
     }
     viewOrder(id);
     showToast('تم تحديث حالة الطلب إلى: ' + status);
@@ -4838,6 +4869,18 @@ function savePrepHistoryForDate(date, ids){
     db.collection('prepHistory').doc(date).set({orderIds: merged}, {merge:true}).catch(()=>{});
   }catch(e){}
 }
+async function moveOrderToArchiveDate(orderId, newDate){
+  try{
+    const otherDates = Object.keys(state.prepHistory||{}).filter(d=>d!==newDate && (state.prepHistory[d]||[]).includes(orderId));
+    for(const d of otherDates){
+      const remaining = (state.prepHistory[d]||[]).filter(id=>id!==orderId);
+      localStorage.setItem(getPrepHistoryStorageKey(d), JSON.stringify(remaining));
+      await db.collection('prepHistory').doc(d).set({orderIds:remaining});
+      state.prepHistory[d] = remaining;
+    }
+  }catch(e){}
+  savePrepHistoryForDate(newDate, [orderId]);
+}
 let prepViewDate = null;
 function viewPrepHistoryForDate(date){
   prepViewDate = date || null;
@@ -4923,7 +4966,7 @@ function changeOrderStatusManually(id, newStatus){
       db.collection('orders').doc(String(id)).update({status:newStatus, statusUpdatedAtTs:Date.now(), staleStatusNotified:false}).then(()=>{
         logActivity(`تم تغيير حالة الطلب #${id} يدوياً من "${prevStatus}" إلى "${newStatus}" (إدارة الحالات)`, id);
         if(prevStatus==='قيد التسليم' && newStatus==='ملغي' && o.createdAtTs){
-          savePrepHistoryForDate(dateToISOLocal(o.createdAtTs), [id]);
+          moveOrderToArchiveDate(id, dateToISOLocal(o.createdAtTs));
         }
         o.status = newStatus;
         showToast('تم تغيير الحالة بنجاح');
@@ -5521,7 +5564,7 @@ function completeHandOffToDelivery(){
       o.status = 'قيد التسليم';
       logActivity(`تم تغيير حالة الطلب #${o.id} إلى: قيد التسليم (تسليم لشركة التوصيل)`, o.id);
     });
-    savePrepHistoryForDate(todayISODate(), toHandOff.map(o=>o.id));
+    toHandOff.forEach(o=>moveOrderToArchiveDate(o.id, todayISODate()));
     prepOrdersSnapshot = remaining;
     try{
       if(remaining.length>0) localStorage.setItem(getPrepOrdersStorageKey(), JSON.stringify(remaining));
@@ -5646,11 +5689,20 @@ function buildWaybillContentHtml(o, copyNum){
 }
 
 function triggerWaybillPrint(){
+  let printDialogSeen = false;
+  const markSeen = ()=>{ printDialogSeen = true; };
+  window.addEventListener('beforeprint', markSeen, {once:true});
   try{
     window.print();
   }catch(err){
     showToast('تعذرت الطباعة: ' + (err && err.message ? err.message : 'خطأ غير معروف'));
   }
+  setTimeout(()=>{
+    window.removeEventListener('beforeprint', markSeen);
+    if(!printDialogSeen){
+      showToast('إذا لم تظهر نافذة الطباعة: اضغطي زر المشاركة ⬆️ بأسفل Safari ثم "طباعة"');
+    }
+  }, 1200);
 }
 function printWaybill(){
   const o = state.orders.find(x=>x.id===window._currentOrderId);
