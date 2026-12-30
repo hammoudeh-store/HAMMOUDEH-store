@@ -4962,17 +4962,15 @@ function changeOrderStatusManually(id, newStatus){
   const prevStatus = o.status;
   showConfirm('تأكيد تغيير الحالة', `هل تريد تغيير حالة الطلب #${id} من "${o.status}" إلى "${newStatus}"؟`, ()=>{
     closeModal('modal-confirm');
-    openStatusGatePassword(`الرجاء إدخال كلمة المرور لتأكيد تغيير حالة الطلب #${id} إلى "${newStatus}"`, ()=>{
-      db.collection('orders').doc(String(id)).update({status:newStatus, statusUpdatedAtTs:Date.now(), staleStatusNotified:false}).then(()=>{
-        logActivity(`تم تغيير حالة الطلب #${id} يدوياً من "${prevStatus}" إلى "${newStatus}" (إدارة الحالات)`, id);
-        if(prevStatus==='قيد التسليم' && newStatus==='ملغي' && o.createdAtTs){
-          moveOrderToArchiveDate(id, dateToISOLocal(o.createdAtTs));
-        }
-        o.status = newStatus;
-        showToast('تم تغيير الحالة بنجاح');
-        renderStatusManagerList();
-      }).catch(()=>showToast('تعذر تحديث الحالة'));
-    });
+    db.collection('orders').doc(String(id)).update({status:newStatus, statusUpdatedAtTs:Date.now(), staleStatusNotified:false}).then(()=>{
+      logActivity(`تم تغيير حالة الطلب #${id} يدوياً من "${prevStatus}" إلى "${newStatus}" (إدارة الحالات)`, id);
+      if(prevStatus==='قيد التسليم' && newStatus==='ملغي' && o.createdAtTs){
+        moveOrderToArchiveDate(id, dateToISOLocal(o.createdAtTs));
+      }
+      o.status = newStatus;
+      showToast('تم تغيير الحالة بنجاح');
+      renderStatusManagerList();
+    }).catch(()=>showToast('تعذر تحديث الحالة'));
   });
 }
 function openCategoryProductManager(){
@@ -5146,6 +5144,7 @@ function printManualWaybill(){
     html += `<div style="${i>1?'page-break-before:always;':''}">${buildWaybillContentHtml(fakeOrder, i)}</div>`;
   }
   document.getElementById('waybill-content').innerHTML = html;
+  document.getElementById('view-waybill').classList.add('waybill-a6-mode');
   showView('view-waybill');
 }
 function openLowStockScreen(){
@@ -5507,6 +5506,7 @@ function printAllPrepOrders(){
       }
     });
     document.getElementById('waybill-content').innerHTML = html;
+    document.getElementById('view-waybill').classList.add('waybill-a6-mode');
     showView('view-waybill');
     document.querySelector('.wb-head').style.display = 'none';
   }).catch(()=>showToast('تعذر تحديث حالة الطلبات'));
@@ -5715,6 +5715,7 @@ function printWaybill(){
     html += `<div style="${i>1?'page-break-before:always;':''}">${buildWaybillContentHtml(o, i)}</div>`;
   }
   document.getElementById('waybill-content').innerHTML = html;
+  document.getElementById('view-waybill').classList.add('waybill-a6-mode');
   showView('view-waybill');
 }
 
@@ -6130,18 +6131,32 @@ function importLocationsBackup(ev){
       showConfirm('استعادة نسخة المحافظات والمناطق', `سيتم استبدال جميع المحافظات (${data.governorates.length}) والمناطق (${data.areas.length}) الحالية بالبيانات من الملف. هل تريد المتابعة؟`, async ()=>{
         closeModal('modal-confirm');
         try{
-          const batch = db.batch();
-          data.governorates.forEach(g=>{ const {id, ...rest} = g; batch.set(db.collection('governorates').doc(String(id)), rest); });
-          data.areas.forEach(a=>{ const {id, ...rest} = a; batch.set(db.collection('areas').doc(String(id)), rest); });
-          await batch.commit();
+          showToast('جاري الاستعادة...');
+          const ops = [];
+          data.governorates.forEach(g=>{ const {id, ...rest} = g; ops.push({ref:db.collection('governorates').doc(String(id)), data:rest}); });
+          data.areas.forEach(a=>{ const {id, ...rest} = a; ops.push({ref:db.collection('areas').doc(String(id)), data:rest}); });
+          await commitSetsInChunks(ops);
           showToast('تم استعادة نسخة المحافظات والمناطق بنجاح');
           navigate('locations');
-        }catch(err){ showToast('تعذر استعادة النسخة الاحتياطية'); }
+        }catch(err){ showToast(restoreErrMsg(err)); }
       });
     }catch(err){ showToast('تعذر قراءة الملف'); }
   };
   reader.readAsText(file);
   ev.target.value = '';
+}
+// كتابة دفعات كبيرة على Firestore: الحد الأقصى 500 عملية في الدفعة الواحدة، لذلك نقسمها
+async function commitSetsInChunks(ops){
+  const SIZE = 400;
+  for(let i=0;i<ops.length;i+=SIZE){
+    const batch = db.batch();
+    ops.slice(i, i+SIZE).forEach(op=> batch.set(op.ref, op.data));
+    await batch.commit();
+  }
+}
+function restoreErrMsg(err){
+  const m = err && (err.code || err.message) ? String(err.code || err.message) : 'خطأ غير معروف';
+  return 'تعذر استعادة النسخة الاحتياطية: ' + m;
 }
 function exportWarehouseBackup(){
   const payload = { products: state.products, categories: state.categories, exportedAt: new Date().toISOString() };
@@ -6168,13 +6183,17 @@ function importWarehouseBackup(ev){
       showConfirm('استعادة نسخة المستودع', `سيتم استبدال جميع المنتجات والفئات الحالية بـ ${data.products.length} منتج من الملف. هل تريد المتابعة؟`, async ()=>{
         closeModal('modal-confirm');
         try{
-          const batch = db.batch();
-          data.products.forEach(p=>{ const {id, ...rest} = p; batch.set(db.collection('products').doc(String(id)), rest); });
-          batch.set(db.collection('settings').doc('categories'), {list:data.categories||[]});
-          await batch.commit();
-          showToast('تم استعادة نسخة المستودع بنجاح');
+          showToast('جاري الاستعادة...');
+          const ops = [];
+          data.products.forEach(p=>{ const {id, ...rest} = p; ops.push({ref:db.collection('products').doc(String(id)), data:rest}); });
+          ops.push({ref:db.collection('settings').doc('categories'), data:{list:data.categories||[]}});
+          await commitSetsInChunks(ops);
+          // تحقق من السيرفر نفسه أن المنتجات أصبحت محفوظة فعلاً
+          const check = await db.collection('products').get({source:'server'});
+          if(check.size < data.products.length) throw new Error('لم تُحفظ كل المنتجات على السيرفر ('+check.size+' من '+data.products.length+')');
+          showToast('تم استعادة نسخة المستودع بنجاح — '+data.products.length+' منتج');
           navigate('warehouse');
-        }catch(err){ showToast('تعذر استعادة النسخة الاحتياطية'); }
+        }catch(err){ showToast(restoreErrMsg(err)); }
       });
     }catch(err){ showToast('تعذر قراءة الملف'); }
   };
@@ -6192,16 +6211,17 @@ function importBackup(ev){
       showConfirm('استعادة نسخة احتياطية', 'سيتم استبدال جميع البيانات الحالية بالبيانات من الملف. هل تريد المتابعة؟', async ()=>{
         closeModal('modal-confirm');
         try{
-          const batch = db.batch();
-          (data.products||[]).forEach(p=>{ const {id, ...rest} = p; batch.set(db.collection('products').doc(String(id)), rest); });
-          (data.companies||[]).forEach(c=>{ const {id, ...rest} = c; batch.set(db.collection('companies').doc(String(id)), rest); });
-          (data.orders||[]).forEach(o=>{ const {id, ...rest} = o; batch.set(db.collection('orders').doc(String(id)), rest); });
-          batch.set(db.collection('settings').doc('categories'), {list:data.categories||[]});
-          batch.set(db.collection('settings').doc('app'), data.settings||{storeName:'Hammoudeh Baby & Toys', currency:'د.أ'});
-          await batch.commit();
+          showToast('جاري الاستعادة...');
+          const ops = [];
+          (data.products||[]).forEach(p=>{ const {id, ...rest} = p; ops.push({ref:db.collection('products').doc(String(id)), data:rest}); });
+          (data.companies||[]).forEach(c=>{ const {id, ...rest} = c; ops.push({ref:db.collection('companies').doc(String(id)), data:rest}); });
+          (data.orders||[]).forEach(o=>{ const {id, ...rest} = o; ops.push({ref:db.collection('orders').doc(String(id)), data:rest}); });
+          ops.push({ref:db.collection('settings').doc('categories'), data:{list:data.categories||[]}});
+          ops.push({ref:db.collection('settings').doc('app'), data:data.settings||{storeName:'Hammoudeh Baby & Toys', currency:'د.أ'}});
+          await commitSetsInChunks(ops);
           showToast('تم استعادة النسخة الاحتياطية بنجاح');
           navigate('home');
-        }catch(err){ showToast('تعذر استعادة النسخة الاحتياطية'); }
+        }catch(err){ showToast(restoreErrMsg(err)); }
       });
     }catch(err){ showToast('تعذر قراءة الملف'); }
   };
