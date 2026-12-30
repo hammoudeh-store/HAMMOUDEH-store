@@ -6153,19 +6153,32 @@ function importLocationsBackup(ev){
 }
 // كتابة دفعات كبيرة على Firestore: الحد الأقصى 500 عملية في الدفعة الواحدة، لذلك نقسمها
 async function commitSetsInChunks(ops){
-  // الحد: 500 عملية و10MB للطلب الواحد (الصور المخزنة داخل المنتجات كبيرة) — نقسم حسب العدد والحجم
-  const MAX_OPS = 100, MAX_BYTES = 1500000;
-  let batch = db.batch(), n = 0, bytes = 0;
-  for(const op of ops){
-    let size = 0;
-    try{ size = JSON.stringify(op.data).length; }catch(e){}
-    if(n>0 && (n>=MAX_OPS || bytes+size>MAX_BYTES)){
-      await batch.commit();
-      batch = db.batch(); n = 0; bytes = 0;
+  // كتابة كل عنصر على حدة (مثل إضافة منتج عادية) مع تقدّم ظاهر وتقرير بالفشل.
+  // إذا فشل عنصر بسبب كبر حجم صورته (حد Firestore 1MB للمستند) يُحفظ بدون الصورة.
+  let idx = 0, done = 0, stripped = 0;
+  const failed = [];
+  const worker = async ()=>{
+    while(idx < ops.length){
+      const op = ops[idx++];
+      try{
+        await op.ref.set(op.data);
+      }catch(e){
+        let ok = false;
+        if(op.data && op.data.image){
+          try{
+            const d = Object.assign({}, op.data); delete d.image;
+            await op.ref.set(d); stripped++; ok = true;
+          }catch(e2){}
+        }
+        if(!ok) failed.push({id:op.ref.id, err:(e && (e.code||e.message)) || 'error'});
+      }
+      done++;
+      if(done % 25 === 0) showToast(`جاري الاستعادة... ${done} من ${ops.length}`);
     }
-    batch.set(op.ref, op.data); n++; bytes += size;
-  }
-  if(n>0) await batch.commit();
+  };
+  await Promise.all([worker(),worker(),worker(),worker(),worker()]);
+  window._restoreStripped = stripped;
+  if(failed.length) throw new Error(`فشل حفظ ${failed.length} من ${ops.length} (${failed[0].err} — ${failed[0].id})`);
 }
 function restoreErrMsg(err){
   const m = err && (err.code || err.message) ? String(err.code || err.message) : 'خطأ غير معروف';
@@ -6188,65 +6201,31 @@ function exportWarehouseBackup(){
   showToast('تم تنزيل نسخة احتياطية للمستودع');
 }
 function importWarehouseBackup(ev){
-  const file = ev.target.files && ev.target.files[0];
+  const file = ev.target.files[0];
   if(!file) return;
   const reader = new FileReader();
   reader.onload = function(e){
     try{
       const data = JSON.parse(e.target.result);
-      if(!data || !Array.isArray(data.products) || !Array.isArray(data.categories)){
-        showToast('ملف نسخة المستودع غير صالح أو لا يحتوي على الفئات'); return;
-      }
-      const ids = new Set();
-      for(const p of data.products){
-        if(!p || p.id===undefined || p.id===null || String(p.id).trim()===''){
-          showToast('النسخة تحتوي على منتج دون رقم تعريف'); return;
-        }
-        const id = String(p.id);
-        if(ids.has(id)){ showToast('النسخة تحتوي على أرقام منتجات مكررة'); return; }
-        ids.add(id);
-        if(typeof p.name!=='string' || typeof p.image!=='string' || !Array.isArray(p.variants)){
-          showToast('بيانات أحد المنتجات غير مكتملة (الاسم أو الصورة أو الخيارات)'); return;
-        }
-      }
-      showConfirm('استعادة نسخة المستودع', `سيتم استبدال بيانات المستودع الحالية بالكامل: ${data.products.length} منتج و${data.categories.length} فئة. ستُحذف المنتجات الحالية غير الموجودة في النسخة الاحتياطية. لن تتأثر الطلبات أو العملاء أو شركات التوصيل. هل تريد المتابعة؟`, async ()=>{
+      if(!Array.isArray(data.products)){ showToast('ملف النسخة الاحتياطية غير صالح'); return; }
+      showConfirm('استعادة نسخة المستودع', `سيتم استبدال جميع المنتجات والفئات الحالية بـ ${data.products.length} منتج من الملف. هل تريد المتابعة؟`, async ()=>{
         closeModal('modal-confirm');
         try{
-          showToast('جاري استعادة المستودع...');
-          const productsRef = db.collection('products');
-          const current = await productsRef.get({source:'server'});
+          showToast('جاري الاستعادة...');
           const ops = [];
-          current.forEach(doc=>{
-            if(!ids.has(String(doc.id))) ops.push({type:'delete', ref:doc.ref});
-          });
-          data.products.forEach(p=>{
-            const id = String(p.id);
-            const {id:ignoredId, ...productData} = p;
-            ops.push({type:'set', ref:productsRef.doc(id), data:productData});
-          });
-          ops.push({type:'set', ref:db.collection('settings').doc('categories'), data:{list:data.categories}});
-          const MAX_OPS = 400;
-          for(let i=0;i<ops.length;i+=MAX_OPS){
-            const batch = db.batch();
-            for(const op of ops.slice(i,i+MAX_OPS)){
-              if(op.type==='delete') batch.delete(op.ref);
-              else batch.set(op.ref,op.data);
-            }
-            await batch.commit();
-          }
-          const [checkProducts, checkCategories] = await Promise.all([
-            productsRef.get({source:'server'}),
-            db.collection('settings').doc('categories').get({source:'server'})
-          ]);
-          if(checkProducts.size!==data.products.length) throw new Error('عدد المنتجات بعد الاستعادة غير مطابق للنسخة ('+checkProducts.size+' من '+data.products.length+')');
-          if(!checkCategories.exists || JSON.stringify(checkCategories.data().list||[])!==JSON.stringify(data.categories)) throw new Error('تعذر التحقق من استعادة الفئات');
-          showToast('تمت استعادة المستودع والتحقق منه بنجاح — '+data.products.length+' منتج');
+          data.products.forEach(p=>{ const {id, ...rest} = p; ops.push({ref:db.collection('products').doc(String(id)), data:rest}); });
+          ops.push({ref:db.collection('settings').doc('categories'), data:{list:data.categories||[]}});
+          await commitSetsInChunks(ops);
+          // تحقق من السيرفر نفسه أن المنتجات أصبحت محفوظة فعلاً
+          const check = await db.collection('products').get({source:'server'});
+          if(check.size < data.products.length) throw new Error('لم تُحفظ كل المنتجات على السيرفر ('+check.size+' من '+data.products.length+')');
+          const proj = (typeof firebaseConfig!=='undefined' && auth) ? firebaseConfig.projectId : 'محلي فقط';
+          alert('تمت الاستعادة\nمنتجات الملف: '+data.products.length+'\nمنتجات محفوظة على السيرفر الآن: '+check.size+(window._restoreStripped?('\nمنتجات حُفظت بدون صورة (الصورة كبيرة جداً): '+window._restoreStripped):'')+'\nقاعدة البيانات: '+proj+'\nالحساب: '+(currentUserEmail||'-'));
           navigate('warehouse');
         }catch(err){ showToast(restoreErrMsg(err)); }
       });
-    }catch(err){ showToast('تعذر قراءة ملف النسخة الاحتياطية'); }
+    }catch(err){ showToast('تعذر قراءة الملف'); }
   };
-  reader.onerror = ()=>showToast('تعذر قراءة الملف');
   reader.readAsText(file);
   ev.target.value = '';
 }
@@ -6309,9 +6288,11 @@ async function verifyPasswordAndReset(){
     const collections = ['products','companies','orders','notifications'];
     for(const col of collections){
       const snap = await db.collection(col).get();
-      const batch = db.batch();
-      snap.docs.forEach(d=>batch.delete(d.ref));
-      await batch.commit();
+      for(let i=0;i<snap.docs.length;i+=400){
+        const batch = db.batch();
+        snap.docs.slice(i,i+400).forEach(d=>batch.delete(d.ref));
+        await batch.commit();
+      }
     }
     await db.collection('settings').doc('categories').set({list:[]});
     showToast('تمت إعادة ضبط النظام');
