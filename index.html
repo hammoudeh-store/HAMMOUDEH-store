@@ -6162,6 +6162,8 @@ async function commitSetsInChunks(ops){
 }
 function restoreErrMsg(err){
   const m = err && (err.code || err.message) ? String(err.code || err.message) : 'خطأ غير معروف';
+  const full = 'تعذر استعادة النسخة الاحتياطية\nالسبب: ' + m + '\nالحساب: ' + (currentUserEmail||'-') + ' (' + (currentRole||'-') + ')';
+  try{ alert(full); }catch(e){}
   return 'تعذر استعادة النسخة الاحتياطية: ' + m;
 }
 function exportWarehouseBackup(){
