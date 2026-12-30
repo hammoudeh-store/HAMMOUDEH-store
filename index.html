@@ -2202,6 +2202,12 @@ if(!auth){
   // Firebase couldn't load (likely previewing inside Claude's chat sandbox) — fall back to local preview.
   currentRole = 'admin';
   currentUserEmail = 'admin@hammoudeh.com (معاينة محلية)';
+  (function(){
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#E5484D;color:#fff;text-align:center;font-weight:900;font-size:13px;padding:10px 12px;line-height:1.6;';
+    bar.textContent = '⚠️ المتصفح غير متصل بقاعدة البيانات (وضع معاينة محلية) — البيانات المعروضة تجريبية ولن تُحفظ. افتح الرابط الرسمي للمتجر وتأكد من الاتصال بالإنترنت وتعطيل مانع الإعلانات.';
+    document.body.appendChild(bar);
+  })();
   state = defaultState();
   state.companies = [
     {id:0, name:'توصيل فوري', phone:'', notes:'', isSystem:true},
